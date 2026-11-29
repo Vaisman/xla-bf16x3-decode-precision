@@ -1,0 +1,2 @@
+  %multiply.81 = bf16[14,19,64]{2,1,0} multiply(%convert.17, %convert.18)
+  %multiply.82 = bf16[14,19,64]{2,1,0} multiply(%convert.16, %convert.19)

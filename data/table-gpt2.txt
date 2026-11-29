@@ -1,0 +1,11 @@
+reference: out/gpt2-ref-dsron.json  ppl=68.14792
+run                                                     div steps          max|dlogit| mean|dlogit|       ppl      dppl mean|dNLL|  ms/tok
+out/gpt2-x3-dsron.json                                  -,-,-,-                  21.01        0.441  67.99787  -0.15005    0.01058    1.64
+out/gpt2-x3-dsrfix.json                                 -,-,-,-                 0.2082     0.005345  68.14527  -0.00265  0.0001908    1.71
+out/gpt2-x3-dsroff.json                                 -,-,-,-                 0.1126     0.002196  68.14753  -0.00039  0.0001715    1.54
+out/gpt2-x6-dsron.json                                  -,-,-,-                  17.02       0.4796  67.99162  -0.15630    0.01125    1.64
+out/gpt2-x6-dsrfix.json                                 -,-,-,-               0.003055    7.536e-05  68.14794  +0.00002  7.064e-06    1.65
+out/gpt2-x6-dsroff.json                                 -,-,-,-               0.002499    7.638e-05  68.14792  +0.00000  7.641e-06    1.68
+out/gpt2-bf16_f32-dsron.json                            -,1,2,-                  55.07       0.6178  66.72323  -1.42469     0.1032    1.63
+out/gpt2-bf16_f32-dsrfix.json                           -,1,2,-                  26.53       0.3618  66.86397  -1.28395    0.09852    1.57
+out/gpt2-bf16_f32-dsroff.json                           -,1,2,-                  23.79       0.4216  66.70230  -1.44562     0.1014    1.48

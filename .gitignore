@@ -1,0 +1,7 @@
+*.npy
+__pycache__/
+venv*/
+out/
+dumps/
+hf/
+*.tar.gz

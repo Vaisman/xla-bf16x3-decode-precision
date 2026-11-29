@@ -1,0 +1,252 @@
+diff --git a/xla/backends/gpu/transforms/algebraic_simplifier_test.cc b/xla/backends/gpu/transforms/algebraic_simplifier_test.cc
+index 1ba894ff59..33ae516fd2 100644
+--- a/xla/backends/gpu/transforms/algebraic_simplifier_test.cc
++++ b/xla/backends/gpu/transforms/algebraic_simplifier_test.cc
+@@ -235,10 +235,15 @@ TEST_F(
+   AlgebraicSimplifierOptions options;
+   ASSERT_TRUE(GpuAlgebraicSimplifier(options, Ampere()).Run(m.get()).value());
+   constexpr absl::string_view kPattern = R"(
+-    CHECK-COUNT-6: %[[partial_result:.*]] = bf16[] multiply
++    CHECK-COUNT-6: %[[partial_result:.*]] = f32[] multiply
+   )";
+   ASSERT_OK_AND_ASSIGN(bool matched, RunFileCheck(m->ToString(), kPattern));
+   EXPECT_TRUE(matched);
++  Literal lhs = LiteralUtil::CreateR0<float>(129.0f);
++  Literal rhs = LiteralUtil::CreateR0<float>(129.0f);
++  ASSERT_OK_AND_ASSIGN(Literal actual,
++                       HloEvaluator().Evaluate(*m, {&lhs, &rhs}));
++  EXPECT_EQ(actual.GetFirstElement<float>(), 16641.0f);
+ }
+ 
+ TEST_F(GpuAlgebraicSimplifierTest, SimplifyOneHotReduceSumToGather) {
+diff --git a/xla/backends/gpu/transforms/dot_algorithm_rewriter.cc b/xla/backends/gpu/transforms/dot_algorithm_rewriter.cc
+index 3e60f60041..501db9eba7 100644
+--- a/xla/backends/gpu/transforms/dot_algorithm_rewriter.cc
++++ b/xla/backends/gpu/transforms/dot_algorithm_rewriter.cc
+@@ -264,6 +264,13 @@ absl::StatusOr<HloInstruction*> MakeMultiplyWithOperandPairs(
+   std::vector<HloInstruction*> partial_products;
+   partial_products.reserve(operand_pairs.size());
+   for (auto [lhs, rhs] : operand_pairs) {
++    // Preserve the full BF16 product before accumulating in F32.
++    if (lhs->shape().element_type() == PrimitiveType::BF16) {
++      lhs = UpcastToF32(lhs);
++    }
++    if (rhs->shape().element_type() == PrimitiveType::BF16) {
++      rhs = UpcastToF32(rhs);
++    }
+     ABSL_ASSIGN_OR_RETURN(HloInstruction * product, Mult(lhs, rhs));
+     partial_products.push_back(product);
+   }
+@@ -408,17 +415,13 @@ DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32(HloInstruction* lhs,
+   TF_RET_CHECK(rhs->shape().element_type() == PrimitiveType::F32 ||
+                rhs->shape().element_type() == PrimitiveType::BF16)
+       << "Algorithm field set to BF16_BF16_F32, but the rhs isn't F32 or BF16.";
+-  if (lhs->shape().element_type() == PrimitiveType::BF16 &&
+-      rhs->shape().element_type() == PrimitiveType::BF16) {
+-    ABSL_ASSIGN_OR_RETURN(auto result_bf16,
+-                          MakeBinaryHlo(HloOpcode::kMultiply, lhs, rhs));
+-    return UpcastToF32(result_bf16);
++  if (lhs->shape().element_type() == PrimitiveType::F32) {
++    lhs = RoundToBF16(lhs);
++  }
++  if (rhs->shape().element_type() == PrimitiveType::F32) {
++    rhs = RoundToBF16(rhs);
+   }
+-  auto lhs_bf16 = RoundToBF16(lhs);
+-  auto rhs_bf16 = RoundToBF16(rhs);
+-  ABSL_ASSIGN_OR_RETURN(auto result_bf16, MakeBinaryHlo(HloOpcode::kMultiply,
+-                                                        lhs_bf16, rhs_bf16));
+-  return UpcastToF32(result_bf16);
++  return Mult(UpcastToF32(lhs), UpcastToF32(rhs));
+ }
+ 
+ absl::StatusOr<HloInstruction*>
+diff --git a/xla/backends/gpu/transforms/dot_algorithm_rewriter_test.cc b/xla/backends/gpu/transforms/dot_algorithm_rewriter_test.cc
+index 13f3c30f60..b5633332b8 100644
+--- a/xla/backends/gpu/transforms/dot_algorithm_rewriter_test.cc
++++ b/xla/backends/gpu/transforms/dot_algorithm_rewriter_test.cc
+@@ -33,6 +33,7 @@ limitations under the License.
+ #include "absl/types/span.h"
+ #include "xla/error_spec.h"
+ #include "xla/hlo/evaluator/hlo_evaluator.h"
++#include "xla/hlo/ir/hlo_computation.h"
+ #include "xla/hlo/ir/hlo_instruction.h"
+ #include "xla/hlo/ir/hlo_opcode.h"
+ #include "xla/hlo/testlib/filecheck.h"
+@@ -547,5 +548,90 @@ TEST_F(DotAlgorithmRewriterTest, Fp8xNAccuracyAgainstF64Reference) {
+   }
+ }
+ 
++struct MultiplyForAlgorithmTestCase {
++  const char* name;
++  PrimitiveType lhs_type;
++  PrimitiveType rhs_type;
++  absl::StatusOr<HloInstruction*> (*multiply)(HloInstruction*, HloInstruction*);
++  float product_with_residual;
++};
++
++class DotAlgorithmMultiplyTest
++    : public DotAlgorithmRewriterTest,
++      public ::testing::WithParamInterface<MultiplyForAlgorithmTestCase> {};
++
++TEST_P(DotAlgorithmMultiplyTest, PreservesProductPrecision) {
++  const MultiplyForAlgorithmTestCase& test_case = GetParam();
++  for (std::pair<float, float> example :
++       {std::pair{129.0f, 16641.0f},
++        std::pair{129.03125f, test_case.product_with_residual}}) {
++    SCOPED_TRACE(example.first);
++    ASSERT_OK_AND_ASSIGN(
++        auto module,
++        ParseAndReturnVerifiedModule(absl::Substitute(
++            R"hlo(
++HloModule multiply_precision
++ENTRY main {
++  lhs = $0 parameter(0)
++  rhs = $1 parameter(1)
++  ROOT dot = f32[2] dot(lhs, rhs), lhs_batch_dims={0}, rhs_batch_dims={0}
++}
++)hlo",
++            ShapeUtil::MakeShape(test_case.lhs_type, {2}).ToString(),
++            ShapeUtil::MakeShape(test_case.rhs_type, {2}).ToString())));
++    ASSERT_OK_AND_ASSIGN(Literal lhs,
++                         LiteralUtil::CreateR1<float>({example.first, -128.0f})
++                             .Convert(test_case.lhs_type));
++    ASSERT_OK_AND_ASSIGN(Literal rhs,
++                         LiteralUtil::CreateR1<float>({129.0f, 130.0f})
++                             .Convert(test_case.rhs_type));
++    HloComputation* computation = module->entry_computation();
++    HloInstruction* dot = computation->root_instruction();
++    ASSERT_OK_AND_ASSIGN(
++        HloInstruction * product,
++        test_case.multiply(dot->mutable_operand(0), dot->mutable_operand(1)));
++    ASSERT_OK(computation->ReplaceInstruction(dot, product));
++    ASSERT_OK(module->Verify());
++    ASSERT_OK_AND_ASSIGN(Literal actual,
++                         HloEvaluator().Evaluate(*module, {&lhs, &rhs}));
++    // 129 * 129 = 16641 is exact in F32 but rounds to 16640 in BF16.
++    // The residual 0.03125 is discarded by the base BF16 algorithm and
++    // retained by the multi-term algorithms.
++    EXPECT_EQ(actual,
++              LiteralUtil::CreateR1<float>({example.second, -16640.0f}));
++  }
++}
++
++INSTANTIATE_TEST_SUITE_P(
++    Algorithms, DotAlgorithmMultiplyTest,
++    ::testing::Values(
++        MultiplyForAlgorithmTestCase{
++            "Bf16F32", F32, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32, 16641.0f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16Operands", BF16, BF16,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32, 16641.0f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16Lhs", BF16, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32, 16641.0f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16Rhs", F32, BF16,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32, 16641.0f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16X3", F32, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32X3, 16645.03125f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16X6", F32, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32X6, 16645.03125f},
++        MultiplyForAlgorithmTestCase{
++            "Bf16X9", F32, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForBF16BF16F32X9, 16645.03125f},
++        MultiplyForAlgorithmTestCase{
++            "Tf32X3", F32, F32,
++            &DotAlgorithmRewriter::MakeMultiplyForTF32TF32F32X3, 16645.03125f}),
++    [](const ::testing::TestParamInfo<MultiplyForAlgorithmTestCase>& info) {
++      return info.param.name;
++    });
++
+ }  // namespace
+ }  // namespace xla::gpu
+diff --git a/xla/backends/gpu/transforms/dot_strength_reduction_test.cc b/xla/backends/gpu/transforms/dot_strength_reduction_test.cc
+index 193242d23a..d5e4bb7949 100644
+--- a/xla/backends/gpu/transforms/dot_strength_reduction_test.cc
++++ b/xla/backends/gpu/transforms/dot_strength_reduction_test.cc
+@@ -199,6 +199,43 @@ ENTRY entry {
+   EXPECT_TRUE(filecheck_result);
+ }
+ 
++class Bf16DotProductPrecisionTest
++    : public DotStrengthReductionTest,
++      public ::testing::WithParamInterface<absl::string_view> {};
++
++TEST_P(Bf16DotProductPrecisionTest, PreservesCancellation) {
++  ASSERT_OK_AND_ASSIGN(
++      auto module, ParseAndReturnVerifiedModule(absl::Substitute(R"hlo(
++HloModule cancellation
++ENTRY main {
++  lhs = f32[2] parameter(0)
++  rhs = f32[2] parameter(1)
++  ROOT dot = f32[] dot(lhs, rhs), lhs_contracting_dims={0}, rhs_contracting_dims={0}, algorithm=$0
++}
++)hlo",
++                                                                 GetParam())));
++  Literal lhs = LiteralUtil::CreateR1<float>({129.0f, -128.0f});
++  Literal rhs = LiteralUtil::CreateR1<float>({129.0f, 130.0f});
++  ASSERT_OK_AND_ASSIGN(Literal expected,
++                       HloEvaluator().Evaluate(*module, {&lhs, &rhs}));
++  ASSERT_EQ(expected.GetFirstElement<float>(), 1.0f);
++
++  DotStrengthReduction pass{
++      se::GpuComputeCapability(se::CudaComputeCapability::Hopper())};
++  ASSERT_OK_AND_ASSIGN(bool changed, RunHloPass(&pass, module.get()));
++  ASSERT_TRUE(changed);
++  ASSERT_OK(module->Verify());
++  ASSERT_OK_AND_ASSIGN(Literal actual,
++                       HloEvaluator().Evaluate(*module, {&lhs, &rhs}));
++  EXPECT_EQ(actual, expected);
++}
++
++INSTANTIATE_TEST_SUITE_P(Bf16Algorithms, Bf16DotProductPrecisionTest,
++                         ::testing::Values("dot_bf16_bf16_f32",
++                                           "dot_bf16_bf16_f32_x3",
++                                           "dot_bf16_bf16_f32_x6",
++                                           "dot_bf16_bf16_f32_x9"));
++
+ TEST_F(DotStrengthReductionTest, MatrixVectorDotShouldNotBeStrengthReduced) {
+   const std::string& hlo_string = R"(
+ HloModule m
+@@ -264,12 +301,12 @@ ENTRY entry {
+   CHECK_OK(module->Verify());
+ 
+   const char* filecheck_pattern = R"(
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
+ // CHECK: f32[32,70]{{[^ ]*}} reduce
+ )";
+ 
+@@ -296,12 +333,12 @@ ENTRY entry {
+   CHECK_OK(module->Verify());
+ 
+   const char* filecheck_pattern = R"(
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
+-// CHECK: bf16{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
++// CHECK: f32{{[^ ]*}} multiply
+ // CHECK: f32[3000]{0} reduce
+ )";
+ 

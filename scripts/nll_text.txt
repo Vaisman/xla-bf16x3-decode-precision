@@ -1,0 +1,105 @@
+MLIR Rationale
+
+This document is intended to capture some of the alternatives considered and
+open debates in the design of MLIR, along with the rationale for certain
+decisions we made. This is not intended to be a "finely groomed" document - we
+prefer the ability to dump in interesting tidbits without worrying too much
+about their consistency or readability.
+
+[TOC]
+
+ Abstract
+
+MLIR is a compiler intermediate representation with similarities to traditional
+three-address SSA representations (like
+LLVM IR or
+SIL), but which
+introduces notions from the polyhedral loop optimization works as first class
+concepts. This hybrid design is optimized to represent, analyze, and transform
+high level dataflow graphs as well as target-specific code generated for high
+performance data parallel systems. Beyond its representational capabilities, its
+single continuous design provides a framework to lower from dataflow graphs to
+high performance target specific code.
+
+MLIR stands for one of "Multi-Level IR" or "Multi-dimensional Loop IR" or
+"Machine Learning IR" or "Mid Level IR", we prefer the first. This document only
+provides the rationale behind MLIR -- its actual
+specification document and other content is hosted elsewhere.
+
+ Introduction and Motivation
+
+The Multi-Level Intermediate Representation (MLIR) is intended for easy
+expression and optimization of computations involving deep loop nests and dense
+matrices of high dimensionality. It is thus well-suited to deep learning
+computations in particular. Yet it is general enough to also represent arbitrary
+sequential computation. The representation allows high-level optimization and
+parallelization for a wide range of parallel architectures including those with
+deep memory hierarchies --- general-purpose multicores, GPUs, and specialized
+neural network accelerators.
+
+MLIR uses ideas drawn from IRs of LLVM and Swift for lower level constructs
+while combining them with ideas from the polyhedral abstraction to represent
+loop nests, multidimensional data (tensors), and transformations on these
+entities as first class concepts in the IR.
+
+MLIR is a multi-level IR, i.e., it represents code at a domain-specific
+representation such as HLO or TensorFlow graphs, all the way down to the machine
+level. MLIR is able to represent arbitrary control flow and arbitrary data
+accesses, and is general enough to represent nearly all sequential computation.
+This is a key distinction from existing polyhedral representation
+implementations (such as LLVM Polly) that are able to
+use the polyhedral abstraction in a way isolated from the LLVM IR and only for
+affine loop nests, i.e., portions of the code where array accesses, loop bounds,
+and conditionals are regular (involve linear functions of loop iterators and
+constant symbols). The presence of statically unpredictable data accesses or
+control flow does not preclude representation in MLIR, but only limits to a
+certain extent the ability to reason about and apply transformations using the
+polyhedral abstraction.
+
+Maps, sets, and relations with affine constraints are the core structures
+underlying a polyhedral representation of high-dimensional loop nests and
+multidimensional arrays. These structures are represented as textual expressions
+in a form close to their mathematical form. These structures are used to capture
+loop nests, tensor data structures, and how they are reordered and mapped for a
+target architecture. All structured or "conforming" loops are captured as part
+of the polyhedral information, and so are tensor variables, their layouts, and
+subscripted accesses to these tensors in memory.
+
+The information captured in the IR allows a compact expression of all loop
+transformations, data remappings, explicit copying necessary for explicitly
+addressed memory in accelerators, mapping to pre-tuned expert-written
+primitives, and mapping to specialized vector instructions. Loop transformations
+that can be easily implemented include the body of affine transformations: these
+subsume all traditional loop transformations (unimodular and non-unimodular)
+such as loop tiling, interchange, permutation, skewing, scaling, relative
+shifting, reversal, fusion, and distribution/fission. Transformations on data
+layout such as padding and transforming to blocked layouts are also represented
+well via affine layout maps.
+
+MLIR's design allows a progressive lowering to target-specific forms. Besides
+high-level transformations for loop nests and data layouts that a typical
+mid-level optimizer is expected to deal with, MLIR is also designed to perform
+certain low-level scheduling and mapping decisions that a typical backend IR is
+entrusted with: these include mapping to specialized vector instructions,
+auto-vectorization, and software pipelining. The need to support these
+transformations stems from the fact that neural network accelerators have
+specialized units that deal with large chunks of data whose computation maps
+back to chunks of more than one loop of the loop nests as viewed by a program at
+a level closer to the original specification. Such specialized units or
+instructions operate on multidimensional data chunks from a programmer's
+viewpoint. It thus makes it hard or infeasible for a backend operating on a very
+low-level IR close to assembly to lift and reconstruct loops and perform such a
+mapping. This is in contrast to classic instruction selection and scheduling in
+today's compilers that primarily only deals with the body of the innermost loop.
+MLIR also facilitates automatic mapping to expert pre-tuned primitives or vendor
+libraries operating on data at higher levels (or at the highest level) of the
+memory hierarchy.
+
+In summary, MLIR is convenient for and closed under the kind of transformations
+needed to lower to general-purpose as well as specialized accelerators. It also
+allows one to build modular and reusable target independent and target dependent
+passes.
+
+ Design Decisions
+
+This section sheds light on some of the design decisi
