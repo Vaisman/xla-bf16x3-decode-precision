@@ -24,8 +24,8 @@ expected_tree=$(cd xla-fix && export GIT_INDEX_FILE="$(mktemp)" && git read-tree
 [ "$(git -C xla-fix rev-parse 'HEAD^{tree}')" = "$expected_tree" ] \
   || die "~/xla-fix HEAD is not exactly $XLA_REV + the patch; remove it"
 [ -z "$(git -C xla-fix status --porcelain --untracked-files=no)" ] || die "~/xla-fix has local changes"
-command -v clang >/dev/null || sudo -n apt-get install -y -qq clang lld >/dev/null
-command -v clang >/dev/null || die "clang is required"
+{ command -v clang && command -v ld.lld; } >/dev/null || sudo -n apt-get install -y -qq clang lld >/dev/null
+{ command -v clang && command -v ld.lld; } >/dev/null || die "clang and lld are required"
 cd ~/jax
 python3 build/build.py build --wheels=jax-cuda-pjrt --local_xla_path="$HOME/xla-fix" \
   --build_cuda_with_clang --cuda_version=12.9.1 --cuda_compute_capabilities=sm_90 --bazel_options=--jobs=16 --bazel_options=--copt=-Wno-unused-command-line-argument --bazel_options=--host_copt=-Wno-unused-command-line-argument \

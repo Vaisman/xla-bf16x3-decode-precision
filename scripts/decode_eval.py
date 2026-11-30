@@ -191,7 +191,7 @@ def main():
            "xla_flags": os.environ.get("XLA_FLAGS", ""), "n_new": a.n_new, "prompts": []}
     for p in PROMPTS:
         gen, lg, times = greedy(jstep, shape, tok.encode(p).ids, a.n_new)
-        np.save(a.out.replace(".json", f".logits{len(res['prompts'])}.npy"), lg.astype(np.float32))
+        np.save(a.out.removesuffix(".json") + f".logits{len(res['prompts'])}.npy", lg.astype(np.float32))
         res["prompts"].append({"prompt": p, "tokens": gen, "text": tok.decode(gen),
                                "ms_per_token_median": 1e3 * float(np.median(times[5:]))})
         print(f"[{a.model}/{a.mode}] {p[:28]!r} -> {tok.decode(gen)[:60]!r}", flush=True)

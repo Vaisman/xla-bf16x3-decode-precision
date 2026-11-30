@@ -67,14 +67,14 @@ rewritten while under 10M (all in 0.5B; only k/v proj in Qwen2.5-7B).
   is a guess, not checked).
 - Single-pass BF16: the fix lowers the mean logit error ~29% (0.032 → 0.023) and mean |ΔNLL| ~35%, but Δ perplexity
   does not improve and the greedy text is not closer; operand rounding dominates. The step-5 divergence is a near-tie
-  (top-2 gap of the reference 0.014, of the BF16 runs ~0.005).
+  (top-2 gap of the reference 0.014, of the BF16 runs ~0.005; from the raw logits, not included).
 - `xla_allow_excess_precision` (default on) may let later passes drop the BF16 rounding of operands in the rewritten
   form. Whether operand rounding survives in the rewritten operations was not checked in the final HLO.
 - Not a benchmark: Qwen X3 + #52822 is 2.79 vs. 2.60 ms/token, the same as pass off; GPT-2 X3 + #52822 is 1.71 vs.
   1.64 (stock) and 1.54 (pass off). Part may be the self-built wheel.
 - Limits: one GPU, two small models, one run each, default flags. CPU (`data/cpu/`, jaxlib 0.12.1, Qwen, 16 tokens,
   X3 and BF16 with `--xla_allow_excess_precision=false`): X3 and BF16 matched the F32 reference bit for bit in these
-  CPU runs; X6 and TPU not tested.
+  CPU runs (logits checked locally; `data/cpu/` has the tokens and NLL); X6 and TPU not tested.
 
 ### Data
 - Raw logits (`*.npy`, ~78 MB per Qwen prompt) are not included; `data/dlogit-per-prompt.csv` has the per-prompt
@@ -92,7 +92,7 @@ pip install "jax[cuda12]==0.12.1" safetensors tokenizers
 pip install --no-deps --force-reinstall ~/wheels-fix/jax_cuda12_pjrt-*.whl
 for m in gpt2 qwen; do for md in x3 x6 bf16_f32; do
   HF_HOME=~/e2e-bf16/hf python decode_eval.py --model $m --mode $md --out out/$m-$md-dsrfix.json
-done; python compare.py out/$m-ref-dsron.json out/$m-*-dsr*.json; done
+done; python compare.py out/$m-ref-dsron.json $(ls out/$m-*-dsr*.json | grep -v -- "-ref-"); done
 ```
 
 ### License

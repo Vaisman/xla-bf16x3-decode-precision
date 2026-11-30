@@ -43,7 +43,7 @@ PY
       grep -E "ppl=" "out/$m-$md-dsr$dsr.log" || true
     done
   done
-  python compare.py "out/$m-ref-dsron.json" out/$m-*-dsr*.json | tee "out/summary-$m.txt"
+  python compare.py "out/$m-ref-dsron.json" $(ls out/$m-*-dsr*.json | grep -v -- "-ref-") | tee "out/summary-$m.txt"
 done
 
 tar czf "$W/results-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -C "$W" out dumps

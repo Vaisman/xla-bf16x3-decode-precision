@@ -10,7 +10,7 @@ import numpy as np
 
 def load(p):
     r = json.load(open(p))
-    r["_logits"] = [np.load(p.replace(".json", f".logits{i}.npy")) for i in range(len(r["prompts"]))]
+    r["_logits"] = [np.load(p.removesuffix(".json") + f".logits{i}.npy") for i in range(len(r["prompts"]))]
     return r
 
 
