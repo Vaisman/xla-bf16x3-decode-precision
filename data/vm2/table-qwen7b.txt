@@ -1,0 +1,12 @@
+reference: out/qwen7b-ref-dsron.json  ppl=11.07552
+run                                                     div steps          max|dlogit| mean|dlogit|       ppl      dppl mean|dNLL|  ms/tok
+out/qwen7b-bf16_f32-dsrfix.json                         29,67,-,-               0.5352      0.02868  11.07845  +0.00292   0.007689   11.83
+out/qwen7b-bf16_f32-dsroff.json                         29,-,-,-                0.8646       0.0275  11.08192  +0.00639   0.008092   12.75
+out/qwen7b-bf16_f32-dsron.json                          29,-,-,-                 1.435      0.06565  11.07560  +0.00008     0.0108   12.80
+out/qwen7b-x3-dsrfix.json                               -,-,-,-               0.004421    0.0001361  11.07555  +0.00002  2.174e-05   12.43
+out/qwen7b-x3-dsroff.json                               -,-,-,-               0.001763    6.817e-05  11.07552  -0.00001  1.517e-05   13.62
+out/qwen7b-x3-dsron.json                                29,-,-,-                 1.027      0.05819  11.07151  -0.00401   0.007934   13.45
+out/qwen7b-x6-dsrfix.json                               -,-,-,-              0.0001011    3.506e-06  11.07552  -0.00000   1.17e-06   13.38
+out/qwen7b-x6-dsroff.json                               -,-,-,-              0.0001593    3.675e-06  11.07552  -0.00000  1.284e-06   14.18
+out/qwen7b-x6-dsron.json                                29,-,-,-                 1.017       0.0588  11.07071  -0.00481   0.008062   14.41
+out/qwen7b-ref-dsrfix.json                              -,-,-,-              6.104e-05    1.928e-06  11.07552  +0.00000  8.916e-07   11.49

@@ -22,9 +22,10 @@ import jax, jax.numpy as jnp
 from safetensors.numpy import load_file
 from tokenizers import Tokenizer
 
-MODELS = {"gpt2": "openai-community--gpt2", "qwen": "Qwen--Qwen2.5-0.5B"}
+MODELS = {"gpt2": "openai-community--gpt2", "qwen": "Qwen--Qwen2.5-0.5B", "qwen7b": "Qwen--Qwen2.5-7B"}
 # Hugging Face revisions used for the published results (setup_gpu.sh downloads exactly these).
-REVISIONS = {"gpt2": "607a30d783dfa663caf39e06633721c8d4cfcd7e", "qwen": "060db6499f32faf8b98477b0a26969ef7d8b9987"}
+REVISIONS = {"gpt2": "607a30d783dfa663caf39e06633721c8d4cfcd7e", "qwen": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+             "qwen7b": "d149729398750b98c0af14eb82c78cfe92750796"}
 PROMPTS = [
     "The capital of France is",
     "In 1905, Albert Einstein published",
@@ -101,8 +102,17 @@ def gpt2_step(w, cfg, dot, tok, pos, kc, vc):
 
 
 # ---------------------------------------------------------------- Qwen2
+def load_weights(snap):
+    """All tensors of a checkpoint, single-file or sharded (model-0000i-of-0000n.safetensors)."""
+    files = sorted(f for f in os.listdir(snap) if f.startswith("model") and f.endswith(".safetensors"))
+    w = {}
+    for f in files:
+        w.update({k: jnp.asarray(v, jnp.float32) for k, v in load_file(os.path.join(snap, f)).items()})
+    return w
+
+
 def qwen_init(snap):
-    w = {k: jnp.asarray(v, jnp.float32) for k, v in load_file(os.path.join(snap, "model.safetensors")).items()}
+    w = load_weights(snap)
     c = json.load(open(os.path.join(snap, "config.json")))
     H, KV, D = c["num_attention_heads"], c["num_key_value_heads"], c["hidden_size"]
     return w, dict(L=c["num_hidden_layers"], H=H, KV=KV, D=D, Dh=D // H, eps=c["rms_norm_eps"], theta=c["rope_theta"])
@@ -135,17 +145,25 @@ def qwen_step(w, cfg, dot, tok, pos, kc, vc):
         u = dot("bd,ed->be", h, p("mlp.up_proj.weight"), False)
         x = x + dot("bd,ed->be", jax.nn.silu(g) * u, p("mlp.down_proj.weight"), False)
     x = rms(x, w["model.norm.weight"])
-    return dot("bd,vd->bv", x, w["model.embed_tokens.weight"], False)[0], kc, vc
+    # Qwen2.5-0.5B ties lm_head to the embeddings; larger checkpoints have their own lm_head.
+    head = w.get("lm_head.weight", w["model.embed_tokens.weight"])
+    return dot("bd,vd->bv", x, head, False)[0], kc, vc
 
 
-ARCH = {"gpt2": (gpt2_init, gpt2_step), "qwen": (qwen_init, qwen_step)}
+ARCH = {"gpt2": (gpt2_init, gpt2_step), "qwen": (qwen_init, qwen_step), "qwen7b": (qwen_init, qwen_step)}
+# Large checkpoints pass the weights as jit arguments instead of closure constants (compile time/memory).
+WEIGHTS_AS_ARGS = {"qwen7b"}
 
 
 def make_runner(model, mode, T):
     init, stepf = ARCH[model]
     w, cfg = init(snapshot(model))
     dot = make_dot(mode)
-    jstep = jax.jit(lambda tok, pos, kc, vc: stepf(w, cfg, dot, tok, pos, kc, vc))
+    if model in WEIGHTS_AS_ARGS:
+        jfn = jax.jit(lambda w_, tok, pos, kc, vc: stepf(w_, cfg, dot, tok, pos, kc, vc))
+        jstep = lambda tok, pos, kc, vc: jfn(w, tok, pos, kc, vc)
+    else:
+        jstep = jax.jit(lambda tok, pos, kc, vc: stepf(w, cfg, dot, tok, pos, kc, vc))
     shape = (cfg["L"], cfg["KV"], T, cfg["Dh"])
     return jstep, shape
 

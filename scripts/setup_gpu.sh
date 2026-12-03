@@ -15,12 +15,18 @@ pip install -q "jax[cuda12]==${JAX_VERSION}" safetensors tokenizers huggingface_
 
 export HF_HOME="$W/hf" HF_HUB_DISABLE_TELEMETRY=1
 python - <<'PY'
+import os
 from huggingface_hub import hf_hub_download
 REV = {"openai-community/gpt2": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
        "Qwen/Qwen2.5-0.5B": "060db6499f32faf8b98477b0a26969ef7d8b9987"}
 for repo, rev in REV.items():
     for f in ("config.json", "model.safetensors", "tokenizer.json"):
         hf_hub_download(repo, f, revision=rev)
+if os.environ.get("WITH_7B") == "1":   # Qwen2.5-7B, sharded checkpoint (~15 GB)
+    from huggingface_hub import snapshot_download
+    snapshot_download("Qwen/Qwen2.5-7B", revision="d149729398750b98c0af14eb82c78cfe92750796",
+                      allow_patterns=["config.json", "tokenizer.json", "model*.safetensors",
+                                      "model.safetensors.index.json"])
 print("models ok")
 PY
 

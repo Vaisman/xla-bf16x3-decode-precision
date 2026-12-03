@@ -1,0 +1,4 @@
+jax==0.12.1
+jax-cuda12-pjrt @ file:///<home, redacted>/wheels-fix/jax_cuda12_pjrt-0.12.1.dev0%2Bselfbuilt-py3-none-manylinux_2_27_x86_64.whl#sha256=823f4beb10a915270ddc8eee124b82a0b820dce05bcff716c91c6b33ddc48775
+jax-cuda12-plugin==0.12.1
+jaxlib==0.12.1
