@@ -7,7 +7,33 @@ X3/X6 then have the mean logit error of single-pass BF16 and the generated text 
 drops ~300x (X3) and ~12,000x (X6). On Qwen2.5-7B, where the pass rewrites fewer dots, the error is as large and
 #52822 removes it the same way (X3: 1.03 → 0.0044).
 
-## Results: Qwen2.5-0.5B
+## Results
+H100, JAX 0.12.1, batch-1 greedy decoding, 128 tokens x 4 prompts. Max |Δlogit| vs. an F32 reference; *stock* =
+release wheels, *#52822* = XLA with the fix, *pass off* = stock with `dot-strength-reduction` disabled.
+
+| model | algorithm | stock | **#52822** | pass off | stock greedy text |
+|---|---|---|---|---|---|
+| Qwen2.5-0.5B | X3 | 0.855 | **0.0027** | 0.0020 | diverges |
+| Qwen2.5-0.5B | X6 | 0.972 | **0.00008** | 0.00009 | diverges |
+| Qwen2.5-7B | X3 | 1.03 | **0.0044** | 0.0018 | diverges |
+| Qwen2.5-7B | X6 | 1.02 | **0.00010** | 0.00016 | diverges |
+| GPT-2 | X3 | 21.0 | **0.21** | 0.11 | same |
+| GPT-2 | X6 | 17.0 | **0.003** | 0.0025 | same |
+
+With #52822 the X3/X6 greedy text of every model matches the reference. Full tables (mean error, perplexity, NLL, BF16,
+timings) are under [Full results](#full-results).
+
+Qwen2.5-0.5B, "The capital of France is", end of the greedy continuation:
+- `ref` and X3 + #52822 (same tokens): "…It is also the capital of the Île-de-France region. Paris is the largest
+  city in France, and the second largest city in the world"
+- X3 stock: "…Paris is also the capital of the French department of the Île-de-France, and the second largest in the
+  country. Paris is the capital of"
+
+## Details
+
+### Full results
+
+#### Qwen2.5-0.5B
 H100, JAX 0.12.1, batch-1 greedy decoding, 128 tokens x 4 prompts. *stock* = release wheels; *#52822* = XLA
 with the fix; *pass off* = stock with `dot-strength-reduction` disabled. Errors are vs. an F32 reference.
 
@@ -25,7 +51,7 @@ with the fix; *pass off* = stock with `dot-strength-reduction` disabled. Errors 
 
 GPT-2: X3 max |Δlogit| 21.0 → 0.21 (pass off 0.11), X6 17.0 → 0.003; no greedy divergence for X3/X6 even on stock.
 
-## Results: Qwen2.5-7B
+#### Qwen2.5-7B
 Same setup, second H100 VM (same driver), `data/vm2/`.
 
 | algorithm | variant | max / mean \|Δlogit\| | Δ ppl | mean \|ΔNLL\| | diverges (prompt: step) |
@@ -41,14 +67,6 @@ Same setup, second H100 VM (same driver), `data/vm2/`.
 | BF16 | pass off | 0.86 / 0.028 | +0.0064 | 0.0081 | 0: 29 |
 
 With #52822 the X3 tokens of all four prompts are identical to the reference.
-
-"The capital of France is", end of the continuation:
-- `ref` and X3 + #52822 (same tokens): "…It is also the capital of the Île-de-France region. Paris is the largest
-  city in France, and the second largest city in the world"
-- X3 stock: "…Paris is also the capital of the French department of the Île-de-France, and the second largest in the
-  country. Paris is the capital of"
-
-## Details
 
 ### What the pass rewrites
 A dot with a vector operand (no non-contracting dims) is rewritten if both operands are vectors, if `(M+N)·K < 10M`
